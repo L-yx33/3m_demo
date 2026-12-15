@@ -7,6 +7,9 @@ USING_NS_CC;
 
 namespace {
 
+// 默认提示文案；临时提示（无效交换、重排等）到期后恢复回它
+constexpr char kDefaultHint[] = "Tap two adjacent tiles to swap. Match 3 or more to clear.";
+
 // 设计分辨率 720x1280 下的棋布局：8x8、每格 80 → 棋盘 640x640
 constexpr float kCellSize = 80.0f;
 constexpr float kPieceSize = 68.0f;
@@ -152,8 +155,7 @@ void BoardView::buildStaticUi() {
     _movesLabel->setPosition(Vec2(360.0f, 1110.0f));
     addChild(_movesLabel, 3);
 
-    _hintLabel = Label::createWithSystemFont(
-        "Tap two adjacent tiles to swap. Match 3 or more to clear.", "Arial", 22);
+    _hintLabel = Label::createWithSystemFont(kDefaultHint, "Arial", 22);
     _hintLabel->setPosition(Vec2(360.0f, 1045.0f));
     addChild(_hintLabel, 3);
 }
@@ -238,7 +240,7 @@ void BoardView::startNewGame() {
     ensurePieceNodes();
     syncPiecesFromBoard();
     updateHud();
-    showHint("Tap two adjacent tiles to swap. Match 3 or more to clear.", 0.0f);
+    showHint(kDefaultHint, 0.0f);
 }
 
 // ---------------------------------------------------------------------------
@@ -430,14 +432,16 @@ void BoardView::showHint(const std::string& text, float duration) {
     _hintLabel->setOpacity(255);
 
     if (duration <= 0.0f) {
-        return;  // 常驻文字（如通关提示）
+        return;  // 常驻文字（开局提示、通关提示）
     }
 
+    // 临时提示到期后恢复默认提示，而不是置空
+    // （之前置空，导致点一次无效交换后 hint 行就永久消失）
     _hintLabel->runAction(Sequence::create(
         DelayTime::create(duration),
         CallFunc::create([this]() {
             if (!_gameOver) {
-                _hintLabel->setString("");
+                _hintLabel->setString(kDefaultHint);
             }
         }),
         nullptr));
