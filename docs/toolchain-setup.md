@@ -4,7 +4,7 @@
 
 | 组件 | 现状 |
 | --- | --- |
-| MSVC | VS2022，安装路径 `D:\vs2022\vsualstudio` |
+| MSVC | VS2022（已安装，本机路径不写进仓库） |
 | MinGW | `E:\mingw64\bin\g++.exe` |
 | CMake | `E:\cmake-4.2.1-windows-x86_64\bin\cmake.exe`（4.2.1） |
 | Python | `D:\conda\python.exe`（3.12.7） |
@@ -15,7 +15,7 @@
 
 - 来源：GitHub `cocos2d/cocos2d-x` tag `cocos2d-x-3.17.2`（Release zip 约 200+ MB，含引擎与第三方库）。
 - **需要你批准网络下载**（按项目约定，下载前会先确认来源与体积）。
-- 建议放在仓库外，例如 `E:\cocos2d-x-3.17.2`，不要把引擎源码放进本仓库。
+- 建议放在仓库外（例如单独的引擎目录），不要把引擎源码放进本仓库。
 
 ## 2. 第二步：用 CMake 构建（推荐，绕开老脚本）
 
