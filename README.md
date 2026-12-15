@@ -4,8 +4,8 @@
 但按正式项目的工程方法来组织**——核心规则层脱离引擎可单测、可服务端复算；表现层做对象池 /
 合批 / 内存治理；并提供设计文档、接口文档与性能优化报告。
 
-> 当前状态：**Phase 0（Core 层 + 文档骨架）已完成**。
-> 引擎接入（表现层、资源、渲染优化）待 cocos2d-x 3.17.2 源码就位后进行，见 `docs/toolchain-setup.md`。
+> 当前状态：**Phase 1（最小可运行表现层）已编译通过**（Win32/Debug，0 warning）。已有：Core 规则层（31 个 GoogleTest 用例）+ `AppDelegate` 开窗 + `BoardView` 色块棋盘 / 点击交换 / 最小动画。
+> 尚未做：完整逐轮下落动画、对象池、合批、存档、联网、Android（见文末 TODO）。
 
 ---
 
@@ -13,7 +13,7 @@
 
 | 岗位职责 / 要求 | 本项目中的对应物 | 状态 |
 | --- | --- | --- |
-| C++ + cocos2d-x 开发休闲手游 | 三消玩法（交换 / 连锁 / 死局重排 / 步数 / 计分） | Core ✅ / View ⏳ |
+| C++ + cocos2d-x 开发休闲手游 | 三消玩法（交换 / 连锁 / 死局重排 / 步数 / 计分） | Core ✅ / View ✅（色块占位 + 最小动画） |
 | 研究、优化 cocos2d-x 引擎 | 引擎源码级补丁 1 处 + 前后对比数据 | ⏳ |
 | iOS/Android 设计与实现、**编写接口文档** | `docs/api/core-api.md` | ✅ 模板已写 |
 | 独立完成子系统/模块设计、**编写设计文档** | `docs/design/board-core.md` | ✅ |
@@ -79,7 +79,7 @@ docs/
 
 ---
 
-## 4. 构建与自测（当前仅 Core 层，需要 VS2022 或 MinGW）
+## 4. 构建与自测
 
 ```powershell
 # VS2022 生成器（本机路径示例）
@@ -93,6 +93,17 @@ ctest --test-dir build -C Debug --output-on-failure
 官方地址回退，并用 `URL_HASH SHA256` 校验内容；需要换地址时：`-DM3_GTEST_URL="<地址>"`。
 
 跑单个测试：`build\test\Debug\m3core_test.exe --gtest_filter=GameSessionTest.*`
+
+### 带引擎表现层（Win32，仅当设置了 COCOS2DX_ROOT）
+
+```powershell
+# 仅当前会话生效，不改系统环境变量
+$env:COCOS2DX_ROOT = '<cocos2d-x 3.17.2 源码目录>'
+# 必须 -A Win32：第三方预编译库只有 x86；CMake 4.x 需带 POLICY 兼容参数
+cmake -S . -B build -G "Visual Studio 17 2022" -A Win32 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+cmake --build build --config Debug --target match3_demo
+# 产物：build/bin/match3_demo/Debug/match3_demo.exe（首次会把引擎源码一起编，约 5~15 分钟）
+```
 
 > 按项目约定：**未经许可不编译 / 不跑测试**。上面的命令等你确认后再执行。
 

@@ -1,37 +1,13 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(match3_demo LANGUAGES CXX)
-
-# ---------------------------------------------------------------------------
-# 顶层 CMake 只负责「引擎无关的 Core 层」：纯 C++ 静态库 + 自测。
-# 引擎接入（cocos2d-x 3.17.2 表现层）等源码就位后再加一个 engine 目标，
-# 见 docs/toolchain-setup.md。Core 不 include 任何 cocos2d 头文件。
-# ---------------------------------------------------------------------------
-set(CMAKE_CXX_STANDARD 14)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
-if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
-    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
-endif()
+# 需要同时启用 C 与 CXX：引擎的 external 里混有 C 源文件
+project(match3_demo)
 
 if(MSVC)
     set(M3_WARNINGS /W4 /utf-8)
 else()
     set(M3_WARNINGS -Wall -Wextra -Wpedantic)
 endif()
-
-add_library(m3core STATIC
-    src/core/board.cpp
-    src/core/board_fill.cpp
-    src/core/match_finder.cpp
-    src/core/gravity_resolver.cpp
-    src/core/deadlock_detector.cpp
-    src/core/game_session.cpp
-)
-
-target_include_directories(m3core PUBLIC ${PROJECT_SOURCE_DIR}/include)
-target_compile_options(m3core PRIVATE ${M3_WARNINGS})
 
 # ---------------------------------------------------------------------------
 # 引擎路径：仓库里一律不写死本机路径。
@@ -48,14 +24,44 @@ if(COCOS2DX_ROOT)
         message(FATAL_ERROR "COCOS2DX_ROOT=${COCOS2DX_ROOT} 看起来不是 cocos2d-x 3.17.2 源码目录")
     endif()
     message(STATUS "cocos2d-x root: ${COCOS2DX_ROOT}")
-    # TODO(Phase 1)：引擎表现层目标（Classes/App · View · Fx · Net · Util）接在这里
-    # add_subdirectory(engine)
+
+    # 跟官方模板一致：引入引擎的 CMake 模块，再把引擎源码作为子目录一起构建。
+    # 注意：include(CocosBuildSet) 会把 CMAKE_CXX_STANDARD 重置为 11（引擎口径），
+    # 所以下面会再改回 14 给我们的 Core 层用。
+    set(COCOS2DX_ROOT_PATH "${COCOS2DX_ROOT}")
+    set(CMAKE_MODULE_PATH "${COCOS2DX_ROOT_PATH}/cmake/Modules")
+    include(CocosBuildSet)
+    add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core")
 else()
     message(STATUS "COCOS2DX_ROOT 未设置：只构建 m3core 与测试（不编表现层）")
 endif()
 
 # ---------------------------------------------------------------------------
-# 测试框构：GoogleTest v1.15.2（官方 tag 的 tar.gz，872 KB）
+# Core 层：引擎无关的纯 C++ 静态库（可单测，也可搬到服务端复算分数）
+# C++14：Core 用到聚合初始化 + 默认成员初始化器（C++11 不支持）
+# ---------------------------------------------------------------------------
+set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+endif()
+
+add_library(m3core STATIC
+    src/core/board.cpp
+    src/core/board_fill.cpp
+    src/core/match_finder.cpp
+    src/core/gravity_resolver.cpp
+    src/core/deadlock_detector.cpp
+    src/core/game_session.cpp
+)
+
+target_include_directories(m3core PUBLIC ${PROJECT_SOURCE_DIR}/include)
+target_compile_options(m3core PRIVATE ${M3_WARNINGS})
+
+# ---------------------------------------------------------------------------
+# 测试框架：GoogleTest v1.15.2（官方 tag 的 tar.gz，872 KB）
 # 首次 configure 时由 FetchContent 下载到 build/_deps，不进仓库。
 #
 # 直连 GitHub 在国内常被卡住，因此：先把 GitHub 加速镜像放前面，官方地址做回退；
@@ -86,3 +92,43 @@ FetchContent_MakeAvailable(googletest)
 
 enable_testing()
 add_subdirectory(test)
+
+# ---------------------------------------------------------------------------
+# 表现层（仅当 COCOS2DX_ROOT 可用时构建）
+# Win32 第三方预编译库只有 x86 → 需要 -A Win32 配置
+# ---------------------------------------------------------------------------
+if(COCOS2DX_ROOT)
+    set(APP_NAME match3_demo)
+
+    set(GAME_SOURCES
+        Classes/App/AppDelegate.cpp
+        Classes/View/BoardView.cpp
+        proj.win32/main.cpp
+    )
+    set(GAME_HEADERS
+        Classes/App/AppDelegate.h
+        Classes/View/BoardView.h
+    )
+
+    add_executable(${APP_NAME} ${GAME_SOURCES} ${GAME_HEADERS})
+    target_link_libraries(${APP_NAME} PRIVATE cocos2d m3core)
+    target_include_directories(${APP_NAME} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Classes
+        ${COCOS2DX_ROOT_PATH}/cocos/audio/include
+    )
+    # 表现层直接 include 引擎头文件，不开 /W4，避免引擎头文件的警告淹没自己的代码；
+    # 但 /utf-8 必须加：源文件是 UTF-8 带中文注释，系统代码页 936 下会报 C4819，
+    # 且 MSVC 会把紧跟的代码吞进注释（踩过：WIN32_LEAN_AND_MEAN 被吃掉 → winsock 重定义）
+    if(MSVC)
+        target_compile_options(${APP_NAME} PRIVATE /utf-8)
+    endif()
+    setup_cocos_app_config(${APP_NAME})
+
+    if(WINDOWS)
+        cocos_copy_target_dll(${APP_NAME})
+        cocos_copy_target_res(${APP_NAME}
+            COPY_TO "$<TARGET_FILE_DIR:${APP_NAME}>/Resources"
+            FOLDERS "${CMAKE_CURRENT_SOURCE_DIR}/Resources"
+        )
+    endif()
+endif()
