@@ -1,0 +1,107 @@
+# match3_demo —— Cocos2d-x 3.17.2 三消休闲游戏（校招 C++ 客户端作品）
+
+面向「C++ 客户端 / Cocos2d-x 引擎」校招岗位的个人项目：**玩法规模很小（三消 + 关卡），
+但按正式项目的工程方法来组织**——核心规则层脱离引擎可单测、可服务端复算；表现层做对象池 /
+合批 / 内存治理；并提供设计文档、接口文档与性能优化报告。
+
+> 当前状态：**Phase 0（Core 层 + 文档骨架）已完成**。
+> 引擎接入（表现层、资源、渲染优化）待 cocos2d-x 3.17.2 源码就位后进行，见 `docs/toolchain-setup.md`。
+
+---
+
+## 1. JD 要求 ↔ 本项目对应产出
+
+| 岗位职责 / 要求 | 本项目中的对应物 | 状态 |
+| --- | --- | --- |
+| C++ + cocos2d-x 开发休闲手游 | 三消玩法（交换 / 连锁 / 死局重排 / 步数 / 计分） | Core ✅ / View ⏳ |
+| 研究、优化 cocos2d-x 引擎 | 引擎源码级补丁 1 处 + 前后对比数据 | ⏳ |
+| iOS/Android 设计与实现、**编写接口文档** | `docs/api/core-api.md` | ✅ 模板已写 |
+| 独立完成子系统/模块设计、**编写设计文档** | `docs/design/board-core.md` | ✅ |
+| 保证系统可用性与稳定性 | 非法输入不改变状态、安全阀、确定性 RNG、断言边界 | ✅ |
+| 优化游戏性能与交互体验 | `docs/perf/optimization-report.md`（含测量方法与数据表） | ⏳ 待填 |
+
+---
+
+## 2. 架构（数据与表现分离）
+
+```
+        ┌──────────────────────────────────────────────┐
+        │  Classes/  (cocos2d-x 3.17.2 表现层, C++)      │
+        │  App · View · Fx · Net · Util                │  依赖 cocos2d
+        └───────────────┬──────────────────────────────┘
+                        │  只通过 MoveReport / 坐标数据 单向通信
+        ┌───────────────▼──────────────────────────────┐
+        │  m3core (include/m3 + src/core, 纯 C++)       │  零引擎依赖
+        │  Board · MatchFinder · GravityResolver        │  可单测 / 可搬服务端
+        │  DeadlockDetector · GameSession · BoardRng    │  复算分数防作弊
+        └──────────────────────────────────────────────┘
+```
+
+**硬约束（面试必讲）**
+
+1. `include/m3/**`、`src/core/**` 里 **不允许** `#include "cocos2d.h"`；
+2. 表现层不持有 `Board` 内部指针，只消费 `MoveReport` 与坐标列表；
+3. 客户端与服务端共用同一份 Core：同 `seed` + 同操作序列 ⇒ 同分数（防作弊）；
+4. 规则层不抛异常、不做 IO、不用全局状态与单例。
+
+---
+
+## 3. 目录结构
+
+```
+CMakeLists.txt              顶层：只构建 m3core 静态库 + 自测（不依赖引擎）
+include/m3/core/            Core 层公开头文件（接口契约）
+src/core/                   Core 层实现
+test/                       Core 层自测（无第三方框架）
+Classes/
+  App/                      AppDelegate / GameScene / LoadingScene
+  View/                     BoardView / PieceView / HudLayer / 动画状态机
+  Fx/                       ParticlePool / SoundMgr / ScreenShake
+  Net/                      ApiClient（超时/重试/幂等）/ RankService
+  Util/                     ObjectPool / EventBus / Logger / FrameProfiler
+Resources/                  图集、字体、音效、关卡 JSON
+proj.win32/                 Windows 工程（cocos2d-x 3.17.2 生成）
+docs/
+  architecture.md           架构与分层规则
+  toolchain-setup.md        环境现状 + 3.17.2 接入步骤
+  design/board-core.md      Board 子系统设计文档
+  api/core-api.md           Core 层接口文档
+  perf/optimization-report.md  性能优化报告（待填数据）
+  interview/qa.md           面试高频问题答案要点
+```
+
+---
+
+## 4. 构建（当前仅 Core 层，需要 VS2022 或 MinGW）
+
+```powershell
+# VS2022 生成器（本机路径示例）
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Debug
+ctest --test-dir build -C Debug --output-on-failure
+```
+
+> 按项目约定：**未经许可不编译 / 不跑测试**。上面的命令等你确认后再执行。
+
+---
+
+## 5. 性能目标（数据待测，测完回填 `docs/perf/optimization-report.md`）
+
+| 指标 | 目标 | 实测（优化前） | 实测（优化后） |
+| --- | --- | --- | --- |
+| 帧率（中低端 Android） | 稳定 60 FPS | — | — |
+| DrawCall | < 15 | — | — |
+| 内存峰值 | < 120 MB | — | — |
+| 首屏加载 | < 2 s | — | — |
+| 安装包体 | < 30 MB | — | — |
+
+---
+
+## 6. 文档索引
+
+- 架构与分层：`docs/architecture.md`
+- 环境与引擎接入：`docs/toolchain-setup.md`
+- 模块设计：`docs/design/board-core.md`
+- 接口文档：`docs/api/core-api.md`
+- 性能报告：`docs/perf/optimization-report.md`
+- 面试准备：`docs/interview/qa.md`

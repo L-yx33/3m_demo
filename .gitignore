@@ -1,0 +1,27 @@
+# build outputs
+build/
+out/
+cmake-build-*/
+*.obj
+*.o
+*.exe
+*.pdb
+*.ilk
+*.idb
+
+# IDE
+.vs/
+.vscode/
+*.user
+*.suo
+*.vcxproj.user
+*.sln.docstates
+
+# cocos2d-x runtime / generated
+proj.win32/Debug*/
+proj.win32/Release*/
+proj.android/app/build/
+proj.android/app/.cxx/
+libs/
+obj/
+bin/
