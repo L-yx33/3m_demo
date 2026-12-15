@@ -32,8 +32,8 @@
 | 平均 FrameTime (ms) | 16.6（锁定 60 FPS 上限） | 待填 | | Win32/Debug，450×800 窗口 |
 | P95 FrameTime (ms) | 待填 | 待填 | | |
 | 最差帧 (ms) | 待填 | 待填 | | |
-| DrawCall | 69 | 待填 | | 目标 < 15；引擎 Stats 面板读数 |
-| GL verts | 796 | 待填 | | 引擎 Stats 面板读数 |
+| DrawCall | 69 | 6 | -63（-91%） | 目标 < 15。引擎 Stats 面板读数（Win32/Debug，开局帧） |
+| GL verts | 796 | 796 | 0 | 引擎 Stats 面板读数 |
 | 内存峰值 (MB) | 待填 | 待填 | | 目标 < 120 |
 | 首屏耗时 (s) | 待填 | 待填 | | 目标 < 2 |
 | 包体 (MB) | 待填 | 待填 | | 目标 < 30 |
@@ -56,6 +56,26 @@
 - **结论 / 是否保留**：保留 / 回滚 + 原因（是否引入复杂度、是否有副作用）
 - **可讲的面试点**：一句话总结这题的考点（如"合批被打断的三个条件"）
 
+### 优化 #01 —— 64 个棋子节点从各自 DrawNode 改为共享图集 Sprite（引擎自动合批）
+
+- **现象 / 问题**：开局帧 Stats 显示 DrawCall = 69，其中 64 个来自 64 枚棋子各自的 `DrawNode`（每个 DrawNode 一次独立 draw call）、
+  背景/格子、选中框、3 个 Label、闪白等。
+- **定位过程**：改动前直接读引擎 Stats（FPS / GL calls / GL verts）；69 ≈ 64 枚棋子 + 棋盘底板 + 3 个文本 + 其他。
+- **根因**：`DrawNode` 是自定义几何体，每个节点各一个 draw call，彼此无法合批。
+- **改动**：棋子改为 `Sprite`，统一从同一张 `textures/pieces.png` 图集（4 帧 128×128）取 `setTextureRect` 切帧，
+  共享 `TextureCache` 里的同一张纹理；仍然由 `ObjectPool<Sprite>` 复用（对象池与渲染方式无关）。
+- **数据对比**（Win32/Debug，450×800，开局帧，引擎 Stats 面板）：
+
+  | 指标 | 前 | 后 |
+  |---|---|---|
+  | DrawCall (GL calls) | 69 | **6** |
+  | GL verts | 796 | 796 |
+  | 帧率 | 60.0 FPS | 60.0 FPS |
+
+- **结论 / 保留**：保留。64 枚同纹理 `Sprite` 连续渲染被引擎自动合批，1 次 draw call 画完全部棋子。
+- **可讲的面试点**：合批三条件（同纹理 / 同 shader / 渲染顺序连续）；Sprite 连续且同纹理会被引擎自动批处理；
+  用 `TextureCache` 共享同一张纹理而不是每枚棋子各自加载；文本用系统字体 Label（GDI 生成纹理）会单独占 draw call。
+
 ---
 
 ### 待办候选清单（做之前先测基线，别盲优化）
@@ -63,7 +83,7 @@
 | # | 候选项 | 预期作用 | 状态 |
 | --- | --- | --- | --- |
 | 1 | 棋子 Sprite 用 `ObjectPool` 复用 | 消除/下落期间无节点创建销毁 | 已实现（`m3::ObjectPool`，棋子 + 闪白节点各一个池；前后耗时待测） |
-| 2 | 棋子全部打进同一张图集 + `SpriteBatchNode`/同纹理连续渲染 | DrawCall 从 N 降到个位数 | 待做 |
+| 2 | 棋子全部打进同一张图集 + `SpriteBatchNode`/同纹理连续渲染 | DrawCall 从 N 降到个位数 | 已完成：共享 `pieces.png` 图集 Sprite，DrawCall 69 → 6（见优化 #01） |
 | 3 | 消除时避免 zOrder 乱序打断合批 | 防止合批碎片 | 待做 |
 | 4 | 数字/文本用 BMFont 而非系统字体 Label | 减少文本渲染开销与纹理重建 | 待做 |
 | 5 | 纹理压缩（ETC2 / PVRTC）+ 异步加载 `TexureCache::addImageAsync` | 内存与加载时间 | 待做 |

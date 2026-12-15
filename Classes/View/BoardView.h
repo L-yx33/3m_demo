@@ -39,12 +39,14 @@ private:
     void rebuildPiecesFromBoard();  // 按 Core 当前棋盘重建「格子 → 节点」映射（走对象池）
 
     // ---- 节点池 ----
-    cocos2d::DrawNode* acquirePiece(m3::PieceType type);
-    void recyclePiece(cocos2d::DrawNode* node);
+    cocos2d::Sprite* acquirePiece(m3::PieceType type);
+    void recyclePiece(cocos2d::Sprite* node);
     void recycleAllPieces();
     cocos2d::DrawNode* acquireFlash(const cocos2d::Vec2& pos);
     void recycleFlash(cocos2d::DrawNode* node);
-    cocos2d::DrawNode* pieceAt(int row, int col) const;
+    cocos2d::Sprite* pieceAt(int row, int col) const;
+
+    void preloadAudio();
 
     void updateHud();
 
@@ -69,10 +71,11 @@ private:
     std::unique_ptr<m3::GameSession> _session;
 
     // 格子 → 当前挂着哪枚棋子节点（下标 = row * cols + col，空格/不存在时为 nullptr）
-    std::vector<cocos2d::DrawNode*> _nodeAt;
+    std::vector<cocos2d::Sprite*> _nodeAt;
 
-    // 棋子节点池与闪白节点池（cocos 节点由工厂 retain，销毁回调 release）
-    m3::ObjectPool<cocos2d::DrawNode> _piecePool;
+    // 棋子节点池（Sprite，共享 pieces.png 图集）与闪白节点池（DrawNode）
+    // 节点由工厂 retain，销毁回调 release
+    m3::ObjectPool<cocos2d::Sprite> _piecePool;
     m3::ObjectPool<cocos2d::DrawNode> _flashPool;
 
     cocos2d::DrawNode* _background = nullptr;

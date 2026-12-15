@@ -1,5 +1,6 @@
 #include "App/AppDelegate.h"
 
+#include "SimpleAudioEngine.h"
 #include "View/BoardView.h"
 
 USING_NS_CC;
@@ -18,7 +19,10 @@ constexpr float kWindowHeight = 800.0f;
 }  // namespace
 
 AppDelegate::AppDelegate() = default;
-AppDelegate::~AppDelegate() = default;
+AppDelegate::~AppDelegate() {
+    // 退出时释放音频引擎（停止 BGM、释放已加载音效）
+    CocosDenshion::SimpleAudioEngine::end();
+}
 
 void AppDelegate::initGLContextAttrs() {
     // R, G, B, A, depth, stencil, multisamples

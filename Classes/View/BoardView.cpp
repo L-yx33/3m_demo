@@ -4,6 +4,8 @@
 #include <string>
 #include <utility>
 
+#include "SimpleAudioEngine.h"
+
 USING_NS_CC;
 
 namespace {
@@ -13,6 +15,10 @@ constexpr float kCellSize = 80.0f;
 constexpr float kPieceSize = 68.0f;
 constexpr float kBoardOriginX = 40.0f;    // (720 - 8 * 80) / 2
 constexpr float kBoardOriginY = 380.0f;   // 底部留白，顶部 1020..1280 放 HUD
+
+// 棋子图集：pieces.png = 4 帧 128x128（1 红圆 / 2 蓝圆角方 / 3 绿菱形 / 4 黄六边形）
+constexpr float kFrameSize = 128.0f;
+constexpr float kPieceScale = 0.60f;      // 128 * 0.6 = 76.8，贴近 80 的格子，形状本体 ~65px
 
 // 动画时间（秒）
 constexpr float kSwapAnimSec = 0.08f;
@@ -25,27 +31,52 @@ constexpr float kStepGapSec = 0.04f;      // 一轮连锁结束到下一轮开�
 // 默认提示文案；临时提示（无效交换、重排等）到期后恢复回它
 constexpr char kDefaultHint[] = "Tap two adjacent tiles to swap. Match 3 or more to clear.";
 
-Color4F colorForType(m3::PieceType t) {
-    // 纯色块占位，不依赖任何美术资源；颜色区分 4 种棋子
-    switch (t) {
-        case 1: return Color4F(0.90f, 0.36f, 0.36f, 1.0f);  // 红
-        case 2: return Color4F(0.36f, 0.60f, 0.92f, 1.0f);  // 蓝
-        case 3: return Color4F(0.40f, 0.80f, 0.48f, 1.0f);  // 绿
-        case 4: return Color4F(0.96f, 0.80f, 0.36f, 1.0f);  // 黄
-        default: return Color4F(0.60f, 0.60f, 0.60f, 1.0f);
+// 棋子图集纹理（TextureCache 负责缓存与生命期，全局只加一次）
+Texture2D* piecesTexture() {
+    static Texture2D* tex = nullptr;
+    if (!tex) {
+        tex = Director::getInstance()->getTextureCache()->addImage("textures/pieces.png");
     }
+    return tex;
 }
 
-// 重画一枚棋子：DrawNode 以节点原点为中心画一个实心方块
-void paintPiece(DrawNode* node, m3::PieceType t) {
-    node->clear();
-    const float h = kPieceSize * 0.5f;
-    node->drawSolidRect(Vec2(-h, -h), Vec2(h, h), colorForType(t));
+// 把棋子节点切到对应帧（同图集 → 所有棋子共享一张纹理，为合批做准备）
+void paintPiece(Sprite* node, m3::PieceType t) {
+    int idx = 0;
+    if (t >= 1 && t <= 4) {
+        idx = static_cast<int>(t) - 1;
+    }
+    node->setTextureRect(Rect(static_cast<float>(idx) * kFrameSize, 0.0f, kFrameSize, kFrameSize));
+    node->setScale(kPieceScale);
 }
 
-// ---- 节点池回调 ----
-// 注意：DrawNode::create() 返回的是 autorelease 对象，池子要长期持有 → 工厂里必须 retain；
+void playSfx(const char* path) {
+    CocosDenshion::SimpleAudioEngine::getInstance()->playEffect(path);
+}
+
+// ---- 对象池回调 ----
+// 注意：节点 create 返回的是 autorelease 对象，池子要长期持有 → 工厂里必须 retain；
 // 放进场景（addChild）时引用计数 +1，移出（removeFromParent）再 -1，最终由销毁回调 release。
+Sprite* createPooledSprite() {
+    Sprite* node = Sprite::createWithTexture(piecesTexture());
+    node->retain();
+    return node;
+}
+
+void resetPooledSprite(Sprite* node) {
+    node->stopAllActions();
+    node->setVisible(true);
+    node->setOpacity(255);
+    node->setRotation(0.0f);
+    node->setPosition(Vec2::ZERO);
+    node->setLocalZOrder(0);
+}
+
+void destroyPooledSprite(Sprite* node) {
+    node->removeFromParent();
+    node->release();
+}
+
 DrawNode* createPooledNode() {
     DrawNode* node = DrawNode::create();
     node->retain();
@@ -71,7 +102,7 @@ void destroyPooledNode(DrawNode* node) {
 }  // namespace
 
 BoardView::BoardView()
-    : _piecePool(createPooledNode, resetPooledNode, destroyPooledNode),
+    : _piecePool(createPooledSprite, resetPooledSprite, destroyPooledSprite),
       _flashPool(createPooledNode, resetPooledNode, destroyPooledNode) {}
 
 BoardView::~BoardView() {
@@ -104,6 +135,7 @@ bool BoardView::init() {
 
     buildStaticUi();
     registerTouch();
+    preloadAudio();
     startNewGame();
     return true;
 }
@@ -217,18 +249,28 @@ void BoardView::registerTouch() {
     _eventDispatcher->addEventListenerWithSceneGraphPriority(listener, this);
 }
 
+void BoardView::preloadAudio() {
+    auto* audio = CocosDenshion::SimpleAudioEngine::getInstance();
+    audio->preloadEffect("audio/clear.wav");
+    audio->preloadEffect("audio/combo.wav");
+    audio->preloadEffect("audio/invalid.wav");
+    audio->preloadEffect("audio/win.wav");
+    audio->preloadBackgroundMusic("audio/bgm.wav");
+    audio->playBackgroundMusic("audio/bgm.wav", true);  // 循环播放
+}
+
 // ---------------------------------------------------------------------------
 // 棋子节点与对象池
 // ---------------------------------------------------------------------------
 
-DrawNode* BoardView::acquirePiece(m3::PieceType type) {
-    DrawNode* node = _piecePool.acquire();
+Sprite* BoardView::acquirePiece(m3::PieceType type) {
+    Sprite* node = _piecePool.acquire();
     paintPiece(node, type);
     addChild(node, 1);
     return node;
 }
 
-void BoardView::recyclePiece(DrawNode* node) {
+void BoardView::recyclePiece(Sprite* node) {
     if (!node) {
         return;
     }
@@ -262,7 +304,7 @@ void BoardView::recycleFlash(DrawNode* node) {
     _flashPool.release(node);
 }
 
-DrawNode* BoardView::pieceAt(int row, int col) const {
+Sprite* BoardView::pieceAt(int row, int col) const {
     const std::size_t idx = indexOf(row, col);
     if (idx >= _nodeAt.size()) {
         return nullptr;
@@ -283,7 +325,7 @@ void BoardView::rebuildPiecesFromBoard() {
             if (t == m3::kEmpty) {
                 continue;
             }
-            DrawNode* node = acquirePiece(t);
+            Sprite* node = acquirePiece(t);
             node->setPosition(cellCenter(r, c));
             _nodeAt[indexOf(r, c)] = node;
         }
@@ -395,6 +437,7 @@ void BoardView::attemptSwap(int r1, int c1, int r2, int c2) {
     clearSelection();
 
     if (!report.valid) {
+        playSfx("audio/invalid.wav");
         showHint("That swap makes no match", 0.8f);
         return;
     }
@@ -412,8 +455,8 @@ void BoardView::attemptSwap(int r1, int c1, int r2, int c2) {
 // ---------------------------------------------------------------------------
 
 void BoardView::playSwapAnimation(int r1, int c1, int r2, int c2) {
-    DrawNode* a = pieceAt(r1, c1);
-    DrawNode* b = pieceAt(r2, c2);
+    Sprite* a = pieceAt(r1, c1);
+    Sprite* b = pieceAt(r2, c2);
     if (!a || !b) {
         // 兜底：不应该发生；直接进入逐轮演出
         _stepIndex = 0;
@@ -456,10 +499,10 @@ void BoardView::playNextStep() {
     playClearStep(step, roundIndex, longest);
 
     // ---- 2) 下落：先取出所有要移动的节点、再统一改映射（与处理顺序无关，避免踩踏）----
-    std::vector<std::pair<DrawNode*, m3::FallStep>> moving;
+    std::vector<std::pair<Sprite*, m3::FallStep>> moving;
     moving.reserve(step.falls.size());
     for (const m3::FallStep& f : step.falls) {
-        DrawNode* node = pieceAt(f.fromRow, f.fromCol);
+        Sprite* node = pieceAt(f.fromRow, f.fromCol);
         if (node) {
             moving.emplace_back(node, f);
         }
@@ -468,7 +511,7 @@ void BoardView::playNextStep() {
         _nodeAt[indexOf(item.second.fromRow, item.second.fromCol)] = nullptr;
     }
     for (const auto& item : moving) {
-        DrawNode* node = item.first;
+        Sprite* node = item.first;
         const m3::FallStep& f = item.second;
         _nodeAt[indexOf(f.toRow, f.toCol)] = node;
 
@@ -485,7 +528,7 @@ void BoardView::playNextStep() {
 
     // ---- 3) 补充：从对象池拿新棋子，从棋盘上方掉入 ----
     for (const m3::SpawnPiece& s : step.spawns) {
-        DrawNode* node = acquirePiece(s.type);
+        Sprite* node = acquirePiece(s.type);
         node->setPosition(spawnStartPos(s.row, s.col));
         _nodeAt[indexOf(s.row, s.col)] = node;
 
@@ -509,6 +552,8 @@ void BoardView::playNextStep() {
 
 void BoardView::playClearStep(const m3::ClearStep& step, int roundIndex,
                               float& longestDuration) {
+    playSfx(roundIndex == 0 ? "audio/clear.wav" : "audio/combo.wav");
+
     for (const m3::Coord& p : step.clearedCells) {
         // 闪白：淡出后还给对象池
         DrawNode* flash = acquireFlash(cellCenter(p.row, p.col));
@@ -518,7 +563,7 @@ void BoardView::playClearStep(const m3::ClearStep& step, int roundIndex,
             nullptr));
 
         // 被消掉的棋子节点立刻回收（闪白盖在上面，视觉上不突兀）
-        DrawNode* piece = pieceAt(p.row, p.col);
+        Sprite* piece = pieceAt(p.row, p.col);
         if (piece) {
             recyclePiece(piece);
             _nodeAt[indexOf(p.row, p.col)] = nullptr;
@@ -541,6 +586,7 @@ void BoardView::finishSettlement() {
     }
     if (_session->isWin()) {
         _gameOver = true;
+        playSfx("audio/win.wav");
         showHint("LEVEL CLEAR! Tap to replay", 0.0f);
     } else if (_session->isOutOfMoves()) {
         _gameOver = true;

@@ -4,8 +4,10 @@
 但按正式项目的工程方法来组织**——核心规则层脱离引擎可单测、可服务端复算；表现层做对象池 /
 合批 / 内存治理；并提供设计文档、接口文档与性能优化报告。
 
-> 当前状态：**Phase 2（逐轮连锁动画 + 对象池）已编译通过**（Win32/Debug）。已有：Core 规则层 + 逐轮轨迹数据（`MoveReport::steps`）、37 个 GoogleTest 用例、`AppDelegate` 开窗、`BoardView` 色块棋盘 / 点击交换 / 逐轮「消除→下落→补充」动画、`m3::ObjectPool` 节点复用。
-> 尚未做：美术与音效、合批与引擎源码优化（性能报告待填）、存档、联网、Android。
+> 当前状态：**Phase 3（美术与音乐 + 自动合批）已编译通过**（Win32/Debug）。已有：Core 规则层 + 逐轮轨迹、37 个 GoogleTest 用例、`AppDelegate` 开窗、
+> `BoardView` 图集 `Sprite` 棋盘 / 点击交换 / 逐轮连锁动画、`m3::ObjectPool` 节点复用、音效 + 循环 BGM；
+> 棋子共享 `pieces.png` 图集后 **DrawCall 69 → 6**（已记入 `docs/perf/optimization-report.md`）。
+> 尚未做：引擎源码级优化、存档、联网、Android。
 
 ---
 
@@ -18,7 +20,7 @@
 | iOS/Android 设计与实现、**编写接口文档** | `docs/api/core-api.md` | ✅ 模板已写 |
 | 独立完成子系统/模块设计、**编写设计文档** | `docs/design/board-core.md` | ✅ |
 | 保证系统可用性与稳定性 | 非法输入不改变状态、安全阀、确定性 RNG、断言边界 | ✅ |
-| 优化游戏性能与交互体验 | `docs/perf/optimization-report.md`（含测量方法与数据表） | ⏳ 待填 |
+| 优化游戏性能与交互体验 | `docs/perf/optimization-report.md`（基线：DrawCall 69→6，其余待填） | 🟡 进行中 |
 
 ---
 
@@ -68,7 +70,7 @@ Classes/
   Fx/                       ParticlePool / SoundMgr / ScreenShake
   Net/                      ApiClient（超时/重试/幂等）/ RankService
   Util/                     ObjectPool / EventBus / Logger / FrameProfiler
-Resources/                  图集、字体、音效、关卡 JSON
+Resources/                  图集、字体、音效、关卡 JSON（当前资源均由 `tools/gen_assets.ps1` 程序生成，无版权问题）
 proj.win32/                 Windows 工程（cocos2d-x 3.17.2 生成）
 docs/
   architecture.md           架构与分层规则
