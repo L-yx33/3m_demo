@@ -2,22 +2,28 @@
 
 #include <cstddef>
 #include <string>
+#include <utility>
 
 USING_NS_CC;
 
 namespace {
 
-// 默认提示文案；临时提示（无效交换、重排等）到期后恢复回它
-constexpr char kDefaultHint[] = "Tap two adjacent tiles to swap. Match 3 or more to clear.";
-
-// 设计分辨率 720x1280 下的棋布局：8x8、每格 80 → 棋盘 640x640
+// 设计分辨率 720x1280 下的棋盘布局：8x8、每格 80 → 棋盘 640x640
 constexpr float kCellSize = 80.0f;
 constexpr float kPieceSize = 68.0f;
 constexpr float kBoardOriginX = 40.0f;    // (720 - 8 * 80) / 2
 constexpr float kBoardOriginY = 380.0f;   // 底部留白，顶部 1020..1280 放 HUD
 
+// 动画时间（秒）
 constexpr float kSwapAnimSec = 0.08f;
-constexpr float kFlashSec = 0.18f;
+constexpr float kFlashSec = 0.18f;        // 消格闪白淡出
+constexpr float kFallBaseSec = 0.08f;     // 下落/补充的基础时长
+constexpr float kFallPerCellSec = 0.03f;  // 每多落一格增加的时长
+constexpr float kFallMaxSec = 0.20f;      // 单次下落时长上限
+constexpr float kStepGapSec = 0.04f;      // 一轮连锁结束到下一轮开始的停顿
+
+// 默认提示文案；临时提示（无效交换、重排等）到期后恢复回它
+constexpr char kDefaultHint[] = "Tap two adjacent tiles to swap. Match 3 or more to clear.";
 
 Color4F colorForType(m3::PieceType t) {
     // 纯色块占位，不依赖任何美术资源；颜色区分 4 种棋子
@@ -37,10 +43,41 @@ void paintPiece(DrawNode* node, m3::PieceType t) {
     node->drawSolidRect(Vec2(-h, -h), Vec2(h, h), colorForType(t));
 }
 
+// ---- 节点池回调 ----
+// 注意：DrawNode::create() 返回的是 autorelease 对象，池子要长期持有 → 工厂里必须 retain；
+// 放进场景（addChild）时引用计数 +1，移出（removeFromParent）再 -1，最终由销毁回调 release。
+DrawNode* createPooledNode() {
+    DrawNode* node = DrawNode::create();
+    node->retain();
+    return node;
+}
+
+void resetPooledNode(DrawNode* node) {
+    node->stopAllActions();
+    node->setVisible(true);
+    node->setOpacity(255);
+    node->setScale(1.0f);
+    node->setRotation(0.0f);
+    node->setPosition(Vec2::ZERO);
+    node->setLocalZOrder(0);
+    node->clear();
+}
+
+void destroyPooledNode(DrawNode* node) {
+    node->removeFromParent();
+    node->release();
+}
+
 }  // namespace
 
-BoardView::BoardView() = default;
-BoardView::~BoardView() = default;
+BoardView::BoardView()
+    : _piecePool(createPooledNode, resetPooledNode, destroyPooledNode),
+      _flashPool(createPooledNode, resetPooledNode, destroyPooledNode) {}
+
+BoardView::~BoardView() {
+    // 引用的节点还在场景里时先摘下（对象池析构时会 release 掉池内对象）
+    recycleAllPieces();
+}
 
 Scene* BoardView::createScene() {
     Scene* scene = Scene::create();
@@ -82,6 +119,13 @@ Vec2 BoardView::cellCenter(int row, int col) const {
                     (static_cast<float>(rows - 1 - row) + 0.5f) * kCellSize);
 }
 
+Vec2 BoardView::spawnStartPos(int row, int col) const {
+    // 顶部补充棋子的入场位置：棋盘上方，row 越小离棋盘越近
+    const float topCenterY = cellCenter(0, col).y;
+    return Vec2(cellCenter(row, col).x,
+                topCenterY + static_cast<float>(row + 1) * kCellSize);
+}
+
 bool BoardView::pickCell(const Vec2& localPos, int& row, int& col) const {
     const int rows = _config.rows;
     const int cols = _config.cols;
@@ -98,6 +142,11 @@ bool BoardView::pickCell(const Vec2& localPos, int& row, int& col) const {
     return true;
 }
 
+std::size_t BoardView::indexOf(int row, int col) const {
+    return static_cast<std::size_t>(row) * static_cast<std::size_t>(_config.cols) +
+           static_cast<std::size_t>(col);
+}
+
 // ---------------------------------------------------------------------------
 // 构建
 // ---------------------------------------------------------------------------
@@ -111,7 +160,7 @@ void BoardView::buildStaticUi() {
     // 全屏底色
     addChild(LayerColor::create(Color4B(20, 24, 30, 255),
                                 static_cast<GLfloat>(kBoardOriginX * 2.0f + boardW),
-                                kBoardOriginY * 2.0f + boardH),
+                                static_cast<GLfloat>(kBoardOriginY * 2.0f + boardH)),
              -1);
 
     // 棋盘底板 + 格子（深浅交替，便于看清格子边界）
@@ -168,59 +217,77 @@ void BoardView::registerTouch() {
     _eventDispatcher->addEventListenerWithSceneGraphPriority(listener, this);
 }
 
-void BoardView::ensurePieceNodes() {
-    const std::size_t count =
-        static_cast<std::size_t>(_config.rows) * static_cast<std::size_t>(_config.cols);
-    if (_pieces.size() == count) {
+// ---------------------------------------------------------------------------
+// 棋子节点与对象池
+// ---------------------------------------------------------------------------
+
+DrawNode* BoardView::acquirePiece(m3::PieceType type) {
+    DrawNode* node = _piecePool.acquire();
+    paintPiece(node, type);
+    addChild(node, 1);
+    return node;
+}
+
+void BoardView::recyclePiece(DrawNode* node) {
+    if (!node) {
         return;
     }
+    node->removeFromParent();
+    _piecePool.release(node);
+}
 
-    for (DrawNode* p : _pieces) {
-        p->removeFromParent();
-    }
-    _pieces.clear();
-    _pieces.reserve(count);
-
-    for (int r = 0; r < _config.rows; ++r) {
-        for (int c = 0; c < _config.cols; ++c) {
-            DrawNode* node = DrawNode::create();
-            node->setPosition(cellCenter(r, c));
-            addChild(node, 1);
-            _pieces.push_back(node);
+void BoardView::recycleAllPieces() {
+    for (std::size_t i = 0; i < _nodeAt.size(); ++i) {
+        if (_nodeAt[i]) {
+            recyclePiece(_nodeAt[i]);
+            _nodeAt[i] = nullptr;
         }
     }
 }
 
-void BoardView::syncPiecesFromBoard() {
+DrawNode* BoardView::acquireFlash(const Vec2& pos) {
+    DrawNode* node = _flashPool.acquire();
+    const float h = kPieceSize * 0.5f + 2.0f;
+    node->drawSolidRect(Vec2(-h, -h), Vec2(h, h), Color4F(1.0f, 1.0f, 1.0f, 0.95f));
+    node->setPosition(pos);
+    addChild(node, 3);
+    return node;
+}
+
+void BoardView::recycleFlash(DrawNode* node) {
+    if (!node) {
+        return;
+    }
+    node->removeFromParent();
+    _flashPool.release(node);
+}
+
+DrawNode* BoardView::pieceAt(int row, int col) const {
+    const std::size_t idx = indexOf(row, col);
+    if (idx >= _nodeAt.size()) {
+        return nullptr;
+    }
+    return _nodeAt[idx];
+}
+
+void BoardView::rebuildPiecesFromBoard() {
+    recycleAllPieces();
+    _nodeAt.assign(static_cast<std::size_t>(_config.rows) *
+                       static_cast<std::size_t>(_config.cols),
+                   nullptr);
+
     const m3::Board& board = _session->board();
     for (int r = 0; r < board.rows(); ++r) {
         for (int c = 0; c < board.cols(); ++c) {
-            DrawNode* node = static_cast<DrawNode*>(pieceAt(r, c));
-            if (!node) {
-                continue;
-            }
             const m3::PieceType t = board.at(r, c);
             if (t == m3::kEmpty) {
-                node->setVisible(false);
                 continue;
             }
-            paintPiece(node, t);
+            DrawNode* node = acquirePiece(t);
             node->setPosition(cellCenter(r, c));
-            node->setOpacity(255);
-            node->setScale(1.0f);
-            node->setVisible(true);
+            _nodeAt[indexOf(r, c)] = node;
         }
     }
-}
-
-Node* BoardView::pieceAt(int row, int col) const {
-    const std::size_t idx = static_cast<std::size_t>(row) *
-                                static_cast<std::size_t>(_config.cols) +
-                            static_cast<std::size_t>(col);
-    if (idx >= _pieces.size()) {
-        return nullptr;
-    }
-    return _pieces[idx];
 }
 
 void BoardView::updateHud() {
@@ -230,6 +297,9 @@ void BoardView::updateHud() {
 }
 
 void BoardView::startNewGame() {
+    stopAllActions();  // 取消可能残留的「下一轮连锁」定时回调
+    _pending = m3::MoveReport{};
+    _stepIndex = 0;
     _gameOver = false;
     _busy = false;
     clearSelection();
@@ -237,8 +307,7 @@ void BoardView::startNewGame() {
 
     _session.reset(new m3::GameSession(_config));
 
-    ensurePieceNodes();
-    syncPiecesFromBoard();
+    rebuildPiecesFromBoard();
     updateHud();
     showHint(kDefaultHint, 0.0f);
 }
@@ -322,8 +391,7 @@ void BoardView::onTouchEnded(Touch* touch, Event* /*event*/) {
 
 void BoardView::attemptSwap(int r1, int c1, int r2, int c2) {
     // 所有规则判定都在 Core 里，这里只把结果拿去演动画
-    const m3::MoveReport report =
-        _session->trySwap(m3::Coord{r1, c1}, m3::Coord{r2, c2});
+    m3::MoveReport report = _session->trySwap(m3::Coord{r1, c1}, m3::Coord{r2, c2});
     clearSelection();
 
     if (!report.valid) {
@@ -331,51 +399,35 @@ void BoardView::attemptSwap(int r1, int c1, int r2, int c2) {
         return;
     }
 
+    // 交换的两枚棋子在「格子 → 节点」映射里先对调，让 View 的映射始终和 Core 棋盘一致
+    std::swap(_nodeAt[indexOf(r1, c1)], _nodeAt[indexOf(r2, c2)]);
+
     _busy = true;
-    playSwapAnimation(r1, c1, r2, c2, report);
+    _pending = std::move(report);
+    playSwapAnimation(r1, c1, r2, c2);
 }
 
 // ---------------------------------------------------------------------------
-// 最小动画（全部用 Cocos 的 Action + DrawNode 完成，不依赖美术资源）
+// 动画：一次交换 = 交换滑动 → 逐轮（消除 → 下落 → 补充）→ 收尾
 // ---------------------------------------------------------------------------
 
-void BoardView::playSwapAnimation(int r1, int c1, int r2, int c2,
-                                  const m3::MoveReport& report) {
-    Node* a = pieceAt(r1, c1);
-    Node* b = pieceAt(r2, c2);
+void BoardView::playSwapAnimation(int r1, int c1, int r2, int c2) {
+    DrawNode* a = pieceAt(r1, c1);
+    DrawNode* b = pieceAt(r2, c2);
     if (!a || !b) {
-        _busy = false;
+        // 兜底：不应该发生；直接进入逐轮演出
+        _stepIndex = 0;
+        playNextStep();
         return;
     }
 
     const Vec2 centerA = cellCenter(r1, c1);
     const Vec2 centerB = cellCenter(r2, c2);
 
-    // 交换的两枚棋子临时抬到上层，避免被其它棋子遮住
+    // 交换的瞬间：两枚棋子临时抬到上层，避免被其它棋子遮挡
     a->setLocalZOrder(2);
     b->setLocalZOrder(2);
 
-    // 落定：按 Core 的最终棋盘一次性同步，再播反馈
-    CallFunc* settle = CallFunc::create([this, report]() {
-        syncPiecesFromBoard();
-        playClearFlash(report);
-        popupScore(report.gainedScore, report.cascadeRounds);
-        updateHud();
-
-        if (report.reshuffled) {
-            showHint("No moves left - board reshuffled", 1.2f);
-        }
-        if (_session->isWin()) {
-            _gameOver = true;
-            showHint("LEVEL CLEAR! Tap to replay", 0.0f);
-        } else if (_session->isOutOfMoves()) {
-            _gameOver = true;
-            showHint("Out of moves. Tap to replay", 0.0f);
-        }
-        _busy = false;
-    });
-
-    // 两枚棋子滑向对方位置（0.08s），b 的动作结束后触发落定回调
     a->runAction(Sequence::create(
         MoveTo::create(kSwapAnimSec, centerB),
         CallFunc::create([a]() { a->setLocalZOrder(1); }),
@@ -383,29 +435,121 @@ void BoardView::playSwapAnimation(int r1, int c1, int r2, int c2,
     b->runAction(Sequence::create(
         MoveTo::create(kSwapAnimSec, centerA),
         CallFunc::create([b]() { b->setLocalZOrder(1); }),
-        settle,
+        CallFunc::create([this]() {
+            _stepIndex = 0;
+            playNextStep();
+        }),
         nullptr));
 }
 
-void BoardView::playClearFlash(const m3::MoveReport& report) {
-    if (report.rounds.empty()) {
+void BoardView::playNextStep() {
+    if (_stepIndex >= _pending.steps.size()) {
+        finishSettlement();
         return;
     }
 
-    // 最小版：只闪第一轮（交换后直接产生的匹配）的格子。
-    // 完整的"逐轮消除→下落"动画需要 Core 在 MoveReport 里补每轮中间棋盘/位移数据，
-    // 现在不做，见 docs/design/board-core.md §7 后续优化候选项。
-    for (const m3::Match& m : report.rounds.front()) {
-        for (const m3::Coord& p : m.cells) {
-            const float h = kPieceSize * 0.5f + 2.0f;
-            DrawNode* flash = DrawNode::create();
-            flash->drawSolidRect(Vec2(-h, -h), Vec2(h, h), Color4F(1.0f, 1.0f, 1.0f, 0.95f));
-            flash->setPosition(cellCenter(p.row, p.col));
-            addChild(flash, 3);
-            flash->runAction(Sequence::create(FadeOut::create(kFlashSec),
-                                              RemoveSelf::create(), nullptr));
+    const m3::ClearStep& step = _pending.steps[_stepIndex];
+    const int roundIndex = static_cast<int>(_stepIndex);
+    float longest = kFlashSec;  // 本轮最长动画时长（至少覆盖闪白）
+
+    // ---- 1) 消除：闪白 + 回收被消掉的棋子节点 ----
+    playClearStep(step, roundIndex, longest);
+
+    // ---- 2) 下落：先取出所有要移动的节点、再统一改映射（与处理顺序无关，避免踩踏）----
+    std::vector<std::pair<DrawNode*, m3::FallStep>> moving;
+    moving.reserve(step.falls.size());
+    for (const m3::FallStep& f : step.falls) {
+        DrawNode* node = pieceAt(f.fromRow, f.fromCol);
+        if (node) {
+            moving.emplace_back(node, f);
         }
     }
+    for (const auto& item : moving) {
+        _nodeAt[indexOf(item.second.fromRow, item.second.fromCol)] = nullptr;
+    }
+    for (const auto& item : moving) {
+        DrawNode* node = item.first;
+        const m3::FallStep& f = item.second;
+        _nodeAt[indexOf(f.toRow, f.toCol)] = node;
+
+        const float dist = static_cast<float>(f.toRow - f.fromRow);
+        float secs = kFallBaseSec + dist * kFallPerCellSec;
+        if (secs > kFallMaxSec) {
+            secs = kFallMaxSec;
+        }
+        if (secs > longest) {
+            longest = secs;
+        }
+        node->runAction(MoveTo::create(secs, cellCenter(f.toRow, f.toCol)));
+    }
+
+    // ---- 3) 补充：从对象池拿新棋子，从棋盘上方掉入 ----
+    for (const m3::SpawnPiece& s : step.spawns) {
+        DrawNode* node = acquirePiece(s.type);
+        node->setPosition(spawnStartPos(s.row, s.col));
+        _nodeAt[indexOf(s.row, s.col)] = node;
+
+        float secs = kFallBaseSec + static_cast<float>(s.row + 1) * kFallPerCellSec;
+        if (secs > kFallMaxSec) {
+            secs = kFallMaxSec;
+        }
+        if (secs > longest) {
+            longest = secs;
+        }
+        node->runAction(MoveTo::create(secs, cellCenter(s.row, s.col)));
+    }
+
+    // ---- 4) 本轮播完 → 下一轮 ----
+    ++_stepIndex;
+    runAction(Sequence::create(
+        DelayTime::create(longest + kStepGapSec),
+        CallFunc::create([this]() { playNextStep(); }),
+        nullptr));
+}
+
+void BoardView::playClearStep(const m3::ClearStep& step, int roundIndex,
+                              float& longestDuration) {
+    for (const m3::Coord& p : step.clearedCells) {
+        // 闪白：淡出后还给对象池
+        DrawNode* flash = acquireFlash(cellCenter(p.row, p.col));
+        flash->runAction(Sequence::create(
+            FadeOut::create(kFlashSec),
+            CallFunc::create([this, flash]() { recycleFlash(flash); }),
+            nullptr));
+
+        // 被消掉的棋子节点立刻回收（闪白盖在上面，视觉上不突兀）
+        DrawNode* piece = pieceAt(p.row, p.col);
+        if (piece) {
+            recyclePiece(piece);
+            _nodeAt[indexOf(p.row, p.col)] = nullptr;
+        }
+    }
+
+    if (kFlashSec > longestDuration) {
+        longestDuration = kFlashSec;
+    }
+    popupScore(step.gainedScore, roundIndex + 1);
+}
+
+void BoardView::finishSettlement() {
+    // 兜底同步一次：把 View 映射对齐到 Core 的最终棋盘（走池，不新建节点）
+    rebuildPiecesFromBoard();
+    updateHud();
+
+    if (_pending.reshuffled) {
+        showHint("No moves left - board reshuffled", 1.2f);
+    }
+    if (_session->isWin()) {
+        _gameOver = true;
+        showHint("LEVEL CLEAR! Tap to replay", 0.0f);
+    } else if (_session->isOutOfMoves()) {
+        _gameOver = true;
+        showHint("Out of moves. Tap to replay", 0.0f);
+    }
+
+    _pending = m3::MoveReport{};
+    _stepIndex = 0;
+    _busy = false;
 }
 
 void BoardView::popupScore(int gained, int cascadeRounds) {

@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstddef>
+#include <utility>
 
 #include "m3/core/deadlock_detector.h"
 #include "m3/core/board_fill.h"
@@ -49,11 +50,13 @@ void GameSession::initBoard_() {
     reshuffleUntilPlayable(board_, rng_);
 }
 
-int GameSession::clearedCellCount(const std::vector<Match>& matches, const Board& board) {
+std::vector<Coord> GameSession::collectClearedCells(const std::vector<Match>& matches,
+                                                     const Board& board) {
     // L/T 形会让同一格出现在多个 Match 里，必须按格子并集去重
     const std::size_t total = board.cells().size();
     std::vector<unsigned char> seen(total, 0);
-    int count = 0;
+    std::vector<Coord> cells;
+
     for (const Match& m : matches) {
         for (const Coord& p : m.cells) {
             const std::size_t idx =
@@ -61,11 +64,11 @@ int GameSession::clearedCellCount(const std::vector<Match>& matches, const Board
                 static_cast<std::size_t>(p.col);
             if (!seen[idx]) {
                 seen[idx] = 1;
-                ++count;
+                cells.push_back(p);
             }
         }
     }
-    return count;
+    return cells;
 }
 
 MoveReport GameSession::trySwap(Coord a, Coord b) {
@@ -93,29 +96,33 @@ MoveReport GameSession::trySwap(Coord a, Coord b) {
     report.valid = true;
     --movesLeft_;
 
-    // ---- 3) 连锁结算：消除 → 下落补充 → 再看有没有新的匹配 ----
+    // ---- 3) 连锁结算：消除 → 下落补充 → 再看有没有新的匹配；
+    //         每一轮都把完整轨迹（消了哪些格 / 哪些棋子从哪落到哪 / 新生成了什么）记进 ClearStep ----
     for (int round = 0; round < kMaxCascadeRounds; ++round) {
-        std::vector<Match> matches = findMatches(board_);
-        if (matches.empty()) {
+        ClearStep step;
+        step.matches = findMatches(board_);
+        if (step.matches.empty()) {
             break;
         }
+
+        step.clearedCells = collectClearedCells(step.matches, board_);
         const int combo = round + 1;
-        const int cleared = clearedCellCount(matches, board_);
-        const int gained = cleared * kScorePerCell * combo;
+        const int cleared = static_cast<int>(step.clearedCells.size());
+        step.gainedScore = cleared * kScorePerCell * combo;
 
         report.clearedCount += cleared;
-        report.gainedScore += gained;
-        report.cascadeRounds = combo;  // round + 1
-        report.rounds.push_back(matches);
+        report.gainedScore += step.gainedScore;
+        report.cascadeRounds = combo;
+        score_ += step.gainedScore;
 
-        score_ += gained;
-
-        for (const Match& m : matches) {
-            for (const Coord& p : m.cells) {
-                board_.set(p.row, p.col, kEmpty);
-            }
+        for (const Coord& p : step.clearedCells) {
+            board_.set(p.row, p.col, kEmpty);
         }
-        collapse(board_, rng_);
+        GravityTrace trace = collapseWithTrace(board_, rng_);
+        step.falls = std::move(trace.falls);
+        step.spawns = std::move(trace.spawns);
+
+        report.steps.push_back(std::move(step));
     }
 
     // ---- 4) 死局处理：无可用步则重排 ----

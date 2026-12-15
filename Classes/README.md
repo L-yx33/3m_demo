@@ -17,4 +17,6 @@
 3. 创建节点优先走对象池；
 4. 每个模块进代码前，先在此目录放一页 `<模块名>.design.md`（模板见 `docs/design/board-core.md`）。
 
-**状态**：`App/AppDelegate` 与 `View/BoardView` 已实现（色块占位棋盘 + 点击交换 + 最小动画），Win32/Debug 编译通过。`Fx/` / `Net/` / `Util/` 尚未开始；完整逐轮下落动画需要 Core 的 `MoveReport` 补每轮中间棋盘数据（见 `docs/design/board-core.md` §7）。
+**状态**：`App/AppDelegate` 与 `View/BoardView` 已实现（色块占位棋盘 + 点击交换 + **逐轮连锁动画**），Win32/Debug 编译通过。
+棋盘动画消费 `m3::MoveReport::steps`（每轮的 clearedCells / falls / spawns），棋子节点与闪白节点走 `m3::ObjectPool` 复用（`include/m3/util/object_pool.h`）。
+`Fx/` / `Net/` 尚未开始；`Util/` 里 EventBus / Logger / FrameProfiler 待做。

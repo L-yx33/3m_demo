@@ -19,6 +19,9 @@
 | `BoardRng` | xorshift32 确定性随机源 |
 | `LevelConfig` | `rows / cols / pieceKinds / movesLimit / targetScore / seed` |
 | `MoveReport` | 一次交换的结算结果，View 只读这份报告 |
+| `ClearStep` | 一轮连锁的完整轨迹：matches / clearedCells / falls / spawns / gainedScore |
+| `FallStep{fromRow,fromCol,toRow,toCol,type}` | 一次下落：棋子同列向下移动 |
+| `SpawnPiece{row,col,type}` | 顶部新生成的棋子 |
 | `GameSession` | 唯一规则入口，持有 `Board + BoardRng + score + movesLeft` |
 
 **选择行优先一维数组而不是 `vector<vector<T>>` 的原因**：一次连续分配、内存局部性好、
@@ -35,13 +38,15 @@
     └─ !hasAnyMatch() → 换回来，return valid=false（swappedBack=true）
 valid=true；movesLeft--
 循环（最多 128 轮安全阀）：
-    matches = findMatches(board)
+    step.matches = findMatches(board)
     matches 为空 → 跳出
-    cleared = 本轮 Match 的格子并集去重计数      （L/T 形必须去重）
-    gained  = cleared * 10 * (round+1)           （连锁倍率 = 连锁轮数）
-    rounds.push_back(matches)                    （交给 View 播动画）
+    step.clearedCells = 本轮 Match 格子并集去重（行优先序）
+    step.gainedScore = cleared * 10 * (round+1)      （连锁倍率 = 连锁轮数）
     这些格子置 kEmpty
-    collapse(board, rng)                         （下落 + 顶部补充）
+    trace = collapseWithTrace(board, rng)            （下落 + 顶部补充，带轨迹）
+    step.falls  = trace.falls                        （from → to，同列向下）
+    step.spawns = trace.spawns                       （新生成的位置与颜色）
+    steps.push_back(step)                            （交给 View 逐轮演出）
 若 !hasAvailableMove(board) → reshuffleUntilPlayable(board, rng)
 返回 MoveReport
 ```
@@ -68,8 +73,13 @@ for r = write downto 0:
     (r,c) ← 新棋子（由 rng 生成）；记录坐标到 spawned
 ```
 
-同列棋子**保持原有上下相对顺序**（玩家对棋子运动方向的预期）；返回的 `spawned` 坐标让
-View 知道哪些格子是"从棋盘外掉入"，从而只对这些格子播下落动画。
+同列棋子**保持原有上下相对顺序**（玩家对棋子运动方向的预期）。
+`collapseWithTrace` 除了改棋盘，还产出完整轨迹：
+
+- `falls`：每个真的发生位移的棋子的 `from → to`（**只记位移过的**，本来就在底部的棋子不记）；
+- `spawns`：顶部新棋子的位置与颜色。
+
+顺序约定（保证确定性）：按列升序，列内从下到上。
 
 ### 3.4 死局检测（`hasAvailableMove`）
 
@@ -113,9 +123,12 @@ View 知道哪些格子是"从棋盘外掉入"，从而只对这些格子播下�
 
 ## 5. 与 View 的契约（接口边界）
 
-- `MoveReport::rounds`：每一轮被消除的 `Match` 列表（按发生顺序）→ View 逐轮播消除；
+- `MoveReport::steps`：按发生顺序的每一轮 `ClearStep`（`clearedCells` 去重后的消除格、
+  `falls` 下落轨迹、`spawns` 顶部补充、`gainedScore` 本轮得分）→ View 拿它逐轮演
+  「消除闪白 → 棋子下滑 → 顶部掉入」；
 - `collapse` 已在 Core 内调用完成，View 拿到的棋盘是结算后状态；
-- View 需要"下落动画"时，从 `rounds` 推导出应消除的格子集合，再按 `spawned` 播放顶部掉入；
+- View 维护自己的「格子 → 节点」映射：交换时对调、消除时回收、下落时搬移、补充时新借节点，
+  最后一轮结束后再按实际棋盘对齐一次；不需要从轨迹反推任何规则；
 - View **不得**修改 `Board`；要改变局面只能经 `trySwap` / `loadCells`。
 
 ## 6. 取舍记录（Trade-off）
@@ -127,6 +140,7 @@ View 知道哪些格子是"从棋盘外掉入"，从而只对这些格子播下�
 | 死局检测 | 暴力试换 | 只检查受影响行列 | 正确性优先，实测开销可忽略 |
 | 开局填充 | 逐格拒绝式（100% 命中无匹配） | 整盘随机重试 | 实测 8×8 四色单次成功率 ≈0.5%，重试 256 次仍会失败 |
 | 连锁实现 | 逐轮「找→消→落→补」 | 一次算出全部连锁 | 与业务流程/动画节奏一致，便于出报告 |
+| 动画轨迹 | Core 直接产出每轮 steps（含 from→to / spawns） | View 拿报告自己反推 | View 不需要重算规则，消除/下落动画与 Core 结果不会不一致 |
 | 洗牌后处理 | 局部修复匹配格 | 整盘重洗 | 局部修复快且能保留大部分布局 |
 | 分数重叠格 | 按格子并集去重 | 按 Match 逐个累加 | L/T 形交叉格只应算一次 |
 | 报错方式 | 返回值 | 异常 | 客户端热路径不引入异常开销；异常只留给程序员错误（assert） |
@@ -136,4 +150,4 @@ View 知道哪些格子是"从棋盘外掉入"，从而只对这些格子播下�
 - `hasAnyMatch` 目前会分配 `vector<Match>`：可加"早退 + 无分配"版本，按行→列顺序提前返回；
 - 死局检测可缓存「上一次扫描结果 + 只在受影响行列重查」；
 - `findMatches` 可换 `SmallVector` / 固定容量栈缓冲（8x8 最多 16 段匹配）；
-- 消除动画期间提前预算下一轮匹配，避免连锁出现时掉帧。
+- 动画期间一次性构造节点动画（目前每轮一次 Sequence + DelayTime），如轮数多可合并时间轴。

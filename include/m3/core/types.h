@@ -26,4 +26,20 @@ struct Match {
     PieceType type = kEmpty;
 };
 
+// 一次下落：棋子从 (fromRow, fromCol) 落到 (toRow, toCol)，同列内向下移动
+struct FallStep {
+    int fromRow = 0;
+    int fromCol = 0;
+    int toRow = 0;
+    int toCol = 0;
+    PieceType type = kEmpty;
+};
+
+// 顶部新生成的棋子
+struct SpawnPiece {
+    int row = 0;
+    int col = 0;
+    PieceType type = kEmpty;
+};
+
 }  // namespace m3

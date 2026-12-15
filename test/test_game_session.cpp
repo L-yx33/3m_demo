@@ -102,7 +102,7 @@ TEST(GameSessionTest, SwapWithoutMatchIsReverted) {
             EXPECT_EQ(rep.clearedCount, 0);
             EXPECT_EQ(rep.gainedScore, 0);
             EXPECT_EQ(rep.cascadeRounds, 0);
-            EXPECT_TRUE(rep.rounds.empty());
+            EXPECT_TRUE(rep.steps.empty());
             EXPECT_EQ(probe.board().cells(), snapshot);
             EXPECT_EQ(probe.movesLeft(), movesBefore);
             EXPECT_EQ(probe.score(), scoreBefore);
@@ -152,10 +152,41 @@ TEST(GameSessionTest, FullPlaythroughKeepsInvariants) {
                     EXPECT_GT(rep.gainedScore, 0);
                     EXPECT_EQ(rep.gainedScore, s.score() - scoreBefore);
                     EXPECT_EQ(s.movesLeft(), movesBefore - 1);
-                    EXPECT_EQ(static_cast<int>(rep.rounds.size()), rep.cascadeRounds);
+                    EXPECT_EQ(static_cast<int>(rep.steps.size()), rep.cascadeRounds);
                     EXPECT_FALSE(hasEmpty(s.board()));         // 结算后棋盘填满
                     EXPECT_FALSE(hasAnyMatch(s.board()));      // 不残留现成匹配
                     EXPECT_TRUE(hasAvailableMove(s.board()));  // 死局已被重排处理
+
+                    // 逐轮轨迹的自洽性：
+                    // 1) 每轮至少消掉一格、有得分、有匹配记录
+                    // 2) clearedCount / gainedScore == 各轮之和
+                    // 3) 每轮消除的格数 == 顶部补充的棋子数（消除几个洞就补几个新棋子）
+                    // 4) 下落必同列向下；补充格在棋盘内
+                    int sumCleared = 0;
+                    int sumGained = 0;
+                    for (const ClearStep& st : rep.steps) {
+                        EXPECT_FALSE(st.matches.empty());
+                        EXPECT_GT(st.clearedCells.size(), 0u);
+                        EXPECT_GT(st.gainedScore, 0);
+                        EXPECT_EQ(st.clearedCells.size(), st.spawns.size());
+                        sumCleared += static_cast<int>(st.clearedCells.size());
+                        sumGained += st.gainedScore;
+
+                        for (const FallStep& f : st.falls) {
+                            EXPECT_EQ(f.fromCol, f.toCol);
+                            EXPECT_GT(f.toRow, f.fromRow);
+                            EXPECT_LT(f.toRow, rows);
+                            EXPECT_NE(f.type, kEmpty);
+                        }
+                        for (const SpawnPiece& sp : st.spawns) {
+                            EXPECT_GE(sp.row, 0);
+                            EXPECT_LE(sp.row, rows);
+                            EXPECT_TRUE(s.board().inBounds(sp.row, sp.col));
+                            EXPECT_NE(sp.type, kEmpty);
+                        }
+                    }
+                    EXPECT_EQ(rep.clearedCount, sumCleared);
+                    EXPECT_EQ(rep.gainedScore, sumGained);
                     ++validMoves;
                     played = true;
                 }

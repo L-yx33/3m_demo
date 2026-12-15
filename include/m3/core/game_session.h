@@ -19,15 +19,24 @@ struct LevelConfig {
     std::uint32_t seed = 20260701u;  // 关卡种子：决定初始棋盘与全部补充棋子
 };
 
-// 一次交换尝试的结算报告：Core 产出，View 据此播放动画，HUD 据此刷新分数。
-// 所有字段只增不改：View 层不持有 Board 的内部指针，只消费这份报告。
+// 一轮连锁的完整轨迹：View 拿它逐轮演「消除 → 下落 → 补充」
+struct ClearStep {
+    std::vector<Match> matches;        // 本轮消掉的匹配（坐标为本轮开始时棋盘上的位置）
+    std::vector<Coord> clearedCells;   // 去重后的消除格（行优先顺序）
+    std::vector<FallStep> falls;       // 下落：from -> to（同列向下）
+    std::vector<SpawnPiece> spawns;    // 顶部新生成的棋子
+    int gainedScore = 0;               // 本轮得分
+};
+
+// 一次交换尝试的结算报告：Core 产出，View 据此逐轮播动画，HUD 据此刷新分数。
+// 字段只增不改：View 不持有 Board 内部指针，只消费这份报告。
 struct MoveReport {
-    bool valid = false;    // 交换是否成立（不成立表示非法交换，已撤销）
+    bool valid = false;        // 交换是否成立（不成立表示非法交换，已撤销）
     bool swappedBack = false;  // 是否发生过「撤销非法交换」
     int cascadeRounds = 0;     // 连锁轮数（1 = 只消一轮）
     int clearedCount = 0;      // 本回合消除的总格数（按格子并集去重）
     int gainedScore = 0;       // 本回合得分
-    std::vector<std::vector<Match>> rounds;  // 每一轮消掉的匹配，按发生顺序
+    std::vector<ClearStep> steps;  // 每一轮连锁的完整轨迹，按发生顺序
     bool reshuffled = false;   // 结算后是否触发过死局重排
 };
 
@@ -58,7 +67,9 @@ public:
 
 private:
     void initBoard_();
-    static int clearedCellCount(const std::vector<Match>& matches, const Board& board);
+    // 去重收集本轮要消除的格子（行优先顺序）；L/T 形交叉格只算一次
+    static std::vector<Coord> collectClearedCells(const std::vector<Match>& matches,
+                                                  const Board& board);
 
     LevelConfig cfg_;
     Board board_;

@@ -5,6 +5,7 @@ set(M3_TEST_SOURCES
     test_board_fill.cpp
     test_deadlock_detector.cpp
     test_game_session.cpp
+    test_object_pool.cpp
 )
 
 add_executable(m3core_test ${M3_TEST_SOURCES})

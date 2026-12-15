@@ -70,6 +70,63 @@ TEST(GravityResolverTest, SameSeedSameResult) {
     EXPECT_EQ(a.cells(), b.cells());
 }
 
+TEST(GravityResolverTest, TraceRecordsFallAndSpawn) {
+    // 列 0：1, 空, 2, 空 → 2 落到 r3，1 落到 r2；r0、r1 由顶部补充
+    const int data[8] = {
+        1, 1,
+        0, 2,
+        2, 3,
+        0, 1,
+    };
+    Board b(4, 2, 3);
+    loadBoard(b, data);
+
+    BoardRng rng(12345u);
+    const GravityTrace trace = collapseWithTrace(b, rng);
+
+    // 下落：同一条轨迹，同列向下；列 0 两条，列 1 无
+    ASSERT_EQ(trace.falls.size(), 2u);
+    EXPECT_EQ(trace.falls[0].fromRow, 2);
+    EXPECT_EQ(trace.falls[0].toRow, 3);
+    EXPECT_EQ(trace.falls[0].fromCol, 0);
+    EXPECT_EQ(trace.falls[0].toCol, 0);
+    EXPECT_EQ(trace.falls[0].type, 2);
+    EXPECT_EQ(trace.falls[1].fromRow, 0);
+    EXPECT_EQ(trace.falls[1].toRow, 2);
+    EXPECT_EQ(trace.falls[1].type, 1);
+
+    // 补充：列 0 的 r1 和 r0，类型与实际棋盘一致
+    ASSERT_EQ(trace.spawns.size(), 2u);
+    EXPECT_EQ(trace.spawns[0].row, 1);
+    EXPECT_EQ(trace.spawns[0].col, 0);
+    EXPECT_EQ(b.at(1, 0), trace.spawns[0].type);
+    EXPECT_EQ(trace.spawns[1].row, 0);
+    EXPECT_EQ(b.at(0, 0), trace.spawns[1].type);
+}
+
+TEST(GravityResolverTest, TraceAndPlainCollapseAgree) {
+    // 同一个初始棋盘 + 同一个 seed：collapse 与 collapseWithTrace 结果必须完全一致
+    Board a(5, 5, 4);
+    Board b(5, 5, 4);
+    for (int i = 0; i < 5; ++i) {
+        a.set(1, i, static_cast<PieceType>(1 + (i % 4)));
+        a.set(3, i, static_cast<PieceType>(1 + ((i + 1) % 4)));
+        b.set(1, i, static_cast<PieceType>(1 + (i % 4)));
+        b.set(3, i, static_cast<PieceType>(1 + ((i + 1) % 4)));
+    }
+
+    BoardRng rngA(77u);
+    BoardRng rngB(77u);
+    const GravityTrace trace = collapseWithTrace(a, rngA);
+    const std::vector<Coord> spawned = collapse(b, rngB);
+
+    EXPECT_EQ(a.cells(), b.cells());
+    ASSERT_EQ(spawned.size(), trace.spawns.size());
+    for (std::size_t i = 0; i < spawned.size(); ++i) {
+        EXPECT_EQ(spawned[i], (Coord{trace.spawns[i].row, trace.spawns[i].col}));
+    }
+}
+
 TEST(GravityResolverTest, RefilledTypesStayWithinKinds) {
     Board b(4, 4, 4);  // 全空 → 全部由 collapse 生成
     BoardRng rng(99u);

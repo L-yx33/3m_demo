@@ -4,8 +4,8 @@
 但按正式项目的工程方法来组织**——核心规则层脱离引擎可单测、可服务端复算；表现层做对象池 /
 合批 / 内存治理；并提供设计文档、接口文档与性能优化报告。
 
-> 当前状态：**Phase 1（最小可运行表现层）已编译通过**（Win32/Debug，0 warning）。已有：Core 规则层（31 个 GoogleTest 用例）+ `AppDelegate` 开窗 + `BoardView` 色块棋盘 / 点击交换 / 最小动画。
-> 尚未做：完整逐轮下落动画、对象池、合批、存档、联网、Android（见文末 TODO）。
+> 当前状态：**Phase 2（逐轮连锁动画 + 对象池）已编译通过**（Win32/Debug）。已有：Core 规则层 + 逐轮轨迹数据（`MoveReport::steps`）、37 个 GoogleTest 用例、`AppDelegate` 开窗、`BoardView` 色块棋盘 / 点击交换 / 逐轮「消除→下落→补充」动画、`m3::ObjectPool` 节点复用。
+> 尚未做：美术与音效、合批与引擎源码优化（性能报告待填）、存档、联网、Android。
 
 ---
 
@@ -13,7 +13,7 @@
 
 | 岗位职责 / 要求 | 本项目中的对应物 | 状态 |
 | --- | --- | --- |
-| C++ + cocos2d-x 开发休闲手游 | 三消玩法（交换 / 连锁 / 死局重排 / 步数 / 计分） | Core ✅ / View ✅（色块占位 + 最小动画） |
+| C++ + cocos2d-x 开发休闲手游 | 三消玩法（交换 / 连锁 / 死局重排 / 步数 / 计分） | Core ✅ / View ✅（色块占位 + 逐轮连锁动画 + 对象池） |
 | 研究、优化 cocos2d-x 引擎 | 引擎源码级补丁 1 处 + 前后对比数据 | ⏳ |
 | iOS/Android 设计与实现、**编写接口文档** | `docs/api/core-api.md` | ✅ 模板已写 |
 | 独立完成子系统/模块设计、**编写设计文档** | `docs/design/board-core.md` | ✅ |
@@ -51,15 +51,17 @@
 ```
 CMakeLists.txt              顶层：只构建 m3core 静态库 + GoogleTest 自测（不依赖引擎）
 include/m3/core/            Core 层公开头文件（接口契约）
+include/m3/util/           object_pool.h（对象池，纯 C++）
 src/core/                   Core 层实现
 test/                       GoogleTest 用例，按模块一个文件
   test_support.h              夹具（loadBoard / hasEmpty / makeDeadlockBoard）
   test_board.cpp              Board 存取、交换、边界
   test_match_finder.cpp       匹配查找
-  test_gravity_resolver.cpp   下落与补充
+  test_gravity_resolver.cpp   下落与补充（含轨迹轨迹校验）
   test_board_fill.cpp         拒绝式填充 / 匹配修复
   test_deadlock_detector.cpp  死局检测 / 重洗
-  test_game_session.cpp       对局规则、不变量、可复现性
+  test_game_session.cpp       对局规则、逐轮轨迹不变量、可复现性
+  test_object_pool.cpp        ObjectPool 复用/重置/销毁
 Classes/
   App/                      AppDelegate / GameScene / LoadingScene
   View/                     BoardView / PieceView / HudLayer / 动画状态机

@@ -26,9 +26,13 @@ View / Game / Net ──> m3core（纯 C++，单向依赖）
 玩家触摸 (View)
    → 推断出一次相邻交换 Coord a, b
    → GameSession::trySwap(a, b)                 [Core, 纯数据结算]
-   → 返回 MoveReport { rounds, clearedCount, gainedScore, reshuffled }
-   → View 按 rounds 播消除动画；按 collapse 返回的坐标播下落动画
-   → HudLayer 刷新分数 / 步数；判断 isWin / isOutOfMoves
+   → 返回 MoveReport { steps[], clearedCount, gainedScore, reshuffled }
+   → View 逐轮演出每个 ClearStep：
+        clearedCells → 闪白 + 回收棋子节点
+        falls(from→to) → 已有节点 MoveTo 目标格
+        spawns → 从对象池取新节点，从棋盘上方掉入
+        每轮结束：弹出本轮得分 / COMBO
+   → 全部轮次结束后：HudLayer 刷新分数 / 步数；判断 isWin / isOutOfMoves
    → ChapterFlow 决定：下一关 / 失败重试
 ```
 
@@ -59,7 +63,7 @@ Core 只产出**数据**（每轮消掉的格子、新生成格子的坐标）�
 | --- | --- | --- |
 | `View/BoardView` | 棋盘渲染、触摸命中换算 | 坐标换算支持多分辨率与安全区 |
 | `View/AnimStateMachine` | 消除/下落/回退动画编排 | 可打断、暂停恢复（切后台） |
-| `Util/ObjectPool<T>` | 棋子节点复用 | 回收时清空 Action/状态，避免脏状态复用 |
+| `Util/ObjectPool<T>` | 棋子节点复用 | 已实现（`include/m3/util/object_pool.h`）：工厂 retain / reset 清状态 / destroy release；带 created/reused 统计 |
 | `Fx/` | 粒子、音效、轻微震屏 | 音效并发上限；粒子复用 |
 | `Net/ApiClient` | 排行榜上报、超时重试、幂等 | 断线重连；重复提交不重复计分 |
 | `Game/ProgressModel` | 关卡进度存档 | 原子写 + 校验 + 版本号 |
