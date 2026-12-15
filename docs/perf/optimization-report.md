@@ -78,6 +78,29 @@
 
 ---
 
+### 优化 #02 —— 系统字体 Label 文本纹理缓存（引擎源码补丁）—— **实测无收益，已回退**
+
+- **现象 / 问题**：`Label::createSpriteForSystemFont`（`cocos/2d/CCLabel.cpp`）每次新建 `Texture2D -> initWithString()`，
+  Win32 上是 `Device::getTextureDataForText`（GDI `DrawTextW`）重栅格化 + `glTexImage2D` 上传；
+  我们游戏里 hint、开局 HUD、重复的弹分文案会反复创建同文本的 Label，怀疑这是热点。
+- **定位过程**：读 `CCLabel.cpp::createSpriteForSystemFont` → `CCTexture2D.cpp::initWithString` → `platform/win32/CCDevice-win32.cpp::getTextureDataForText`。
+- **改动**：给引擎打补丁 `engine-patches/0001-label-system-font-texture-cache.patch`：
+  按「文本 + 字体 + 字号 + 颜色/透明度 + 对齐/尺寸/换行/溢出/行距」做键缓存 `Texture2D`（上限 128，超出整表清）。
+- **测量方法（可复现）**：游戏自带微基准，设环境变量 `M3_BENCH=1` 启动，结果写入 exe 同目录 `bench_result.txt`：
+  对同一文本/每次不同文本各 `Label::createWithSystemFont` 300 次计时（`Classes/App/AppDelegate.cpp`）。
+- **数据对比**（同一机器，Debug，300 次）：
+
+  | 场景 | 原版引擎 | 打完补丁 |
+  |---|---|---|
+  | 同一文本反复创建（缓存命中） | 4.80 ms（0.016 ms/op） | 5.53 ms（0.018 ms/op） |
+  | 每次不同文本（缓存不命中） | 5.09 ms（0.017 ms/op） | 5.46 ms（0.018 ms/op） |
+
+- **结论 / 是否保留**：**不保留，已回退引擎源码**。没收益（key 构造/查找抵消了省下的光栅化），
+  说明该路径主要开销在 `Label` 对象自身构造，而非 GDI 栅格化/上传。补丁文件与 benchmark 保留供复查。
+- **可讲的面试点**：“先测再改，数据说不是热点就回退”；如何用可复现的 micro-benchmark 验证/否决优化。
+
+---
+
 ### 待办候选清单（做之前先测基线，别盲优化）
 
 | # | 候选项 | 预期作用 | 状态 |
@@ -88,6 +111,7 @@
 | 4 | 数字/文本用 BMFont 而非系统字体 Label | 减少文本渲染开销与纹理重建 | 待做 |
 | 5 | 纹理压缩（ETC2 / PVRTC）+ 异步加载 `TexureCache::addImageAsync` | 内存与加载时间 | 待做 |
 | 6 | 场景切换调用 `Director::getTextureCache()->removeUnusedTextures()` | 防显存只增不减 | 待做 |
+| 6b | 系统字体 Label 文本纹理缓存（引擎补丁） | 减少重复文本的 GDI 重栅格化 | 已实测：无收益，已回退（见优化 #02） |
 | 7 | `Scheduler` / `ActionManager` 热路径优化（如减少每帧回调、去掉临时 `std::string` 拼接） | CPU 热点 | 待做 |
 | 8 | **引擎源码级补丁**（选定后在此记录 patch 路径与原理） | 回答"研究、优化引擎" | 待做 |
 | 9 | 动画期间预计算下落/匹配，避免连锁卡顿 | 消除瞬卡 | 待做 |
@@ -96,6 +120,10 @@
 ## 5. 未做的事与原因（面试必答）
 
 > 面试官常问「为什么不做 X 优化」。在此写明当时的取舍：
-> e.g. "没做 64 位以外的多线程预加载，因为单局最大棋盘 8x8，CPU 主要花在渲染，预加载收益 < 复杂度成本"。
 
-- 待填
+- **系统字体 Label 文本纹理缓存（引擎补丁）**：做了、测了、无收益 → 回退（见优化 #02）。
+- **把 3 个 HUD Label 合成一次绘制**：它们字号不同（40/34/22）→ 纹理不同，不能合批；
+  除非改成同一 BMFont/图集（后续美术资源方案确定后再评估）。
+- **在 8×8 小棋盘上做“只查受影响行列”的死局检测/匹配提前返回**：单次开局/一次交换的 Core 耗时远小于一帧预算，
+  未做 profiling 证明是热点前不引入复杂度。
+- **多线程预加载**：当前资源总量 409 KB、全部启动时一次性加载完（首屏无感），不值得引入线程复杂度与竞争风险。

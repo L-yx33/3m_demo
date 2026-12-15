@@ -4,10 +4,10 @@
 但按正式项目的工程方法来组织**——核心规则层脱离引擎可单测、可服务端复算；表现层做对象池 /
 合批 / 内存治理；并提供设计文档、接口文档与性能优化报告。
 
-> 当前状态：**Phase 3（美术与音乐 + 自动合批）已编译通过**（Win32/Debug）。已有：Core 规则层 + 逐轮轨迹、37 个 GoogleTest 用例、`AppDelegate` 开窗、
-> `BoardView` 图集 `Sprite` 棋盘 / 点击交换 / 逐轮连锁动画、`m3::ObjectPool` 节点复用、音效 + 循环 BGM；
-> 棋子共享 `pieces.png` 图集后 **DrawCall 69 → 6**（已记入 `docs/perf/optimization-report.md`）。
-> 尚未做：引擎源码级优化、存档、联网、Android。
+> 当前状态：**Phase 4（性能优化 + 引擎实验）已完成**（Win32/Debug）。已有：Core 规则层 + 逐轮轨迹、37 个 GoogleTest 用例、
+> 图集 `Sprite` 棋盘 + 逐轮连锁动画 + 对象池 + 音效/BGM；棋子共享 `pieces.png` 图集后 **DrawCall 69 → 6**；
+> 引擎 `CCLabel.cpp` 系统字体纹理缓存补丁用自带微基准（`M3_BENCH=1`）实测**无收益已回退**，过程记入 `engine-patches/` 与性能报告。
+> 尚未做：存档、联网、Android。
 
 ---
 
@@ -16,7 +16,7 @@
 | 岗位职责 / 要求 | 本项目中的对应物 | 状态 |
 | --- | --- | --- |
 | C++ + cocos2d-x 开发休闲手游 | 三消玩法（交换 / 连锁 / 死局重排 / 步数 / 计分） | Core ✅ / View ✅（色块占位 + 逐轮连锁动画 + 对象池） |
-| 研究、优化 cocos2d-x 引擎 | 引擎源码级补丁 1 处 + 前后对比数据 | ⏳ |
+| 研究、优化 cocos2d-x 引擎 | 读引擎渲染批处理机制 → 共享图集自动合批（DrawCall 69→6）；另尝试 1 处引擎源码补丁（系统字体纹理缓存），微基准实测无收益已回退 | ✅+实验记录 |
 | iOS/Android 设计与实现、**编写接口文档** | `docs/api/core-api.md` | ✅ 模板已写 |
 | 独立完成子系统/模块设计、**编写设计文档** | `docs/design/board-core.md` | ✅ |
 | 保证系统可用性与稳定性 | 非法输入不改变状态、安全阀、确定性 RNG、断言边界 | ✅ |
@@ -72,6 +72,8 @@ Classes/
   Util/                     ObjectPool / EventBus / Logger / FrameProfiler
 Resources/                  图集、字体、音效、关卡 JSON（当前资源均由 `tools/gen_assets.ps1` 程序生成，无版权问题）
 proj.win32/                 Windows 工程（cocos2d-x 3.17.2 生成）
+engine-patches/             对引擎源码的补丁记录（0001 已实测无收益回退，见其 README）
+tools/                      gen_assets.ps1（生成图集与音频）
 docs/
   architecture.md           架构与分层规则
   toolchain-setup.md        环境现状 + 3.17.2 接入步骤
@@ -107,6 +109,15 @@ $env:COCOS2DX_ROOT = '<cocos2d-x 3.17.2 源码目录>'
 cmake -S . -B build -G "Visual Studio 17 2022" -A Win32 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 cmake --build build --config Debug --target match3_demo
 # 产物：build/bin/match3_demo/Debug/match3_demo.exe（首次会把引擎源码一起编，约 5~15 分钟）
+```
+
+微基准（用于验证/否决引擎优化，结果写 exe 同目录 `bench_result.txt`）：
+
+```powershell
+$env:COCOS2DX_ROOT = '<引擎目录>'
+$env:M3_BENCH = '1'
+Start-Process build\bin\match3_demo\Debug\match3_demo.exe -WorkingDirectory build\bin\match3_demo\Debug -Wait
+Get-Content build\bin\match3_demo\Debug\bench_result.txt
 ```
 
 > 按项目约定：**未经许可不编译 / 不跑测试**。上面的命令等你确认后再执行。

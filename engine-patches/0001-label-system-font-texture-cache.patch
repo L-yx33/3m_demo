@@ -1,0 +1,102 @@
+diff --git a/cocos/2d/CCLabel.cpp b/cocos/2d/CCLabel.cpp
+index a327885..f658081 100644
+--- a/cocos/2d/CCLabel.cpp
++++ b/cocos/2d/CCLabel.cpp
+@@ -27,6 +27,8 @@
+ #include "2d/CCLabel.h"
+ 
+ #include <algorithm>
++#include <string>
++#include <unordered_map>
+ 
+ #include "2d/CCFont.h"
+ #include "2d/CCFontAtlasCache.h"
+@@ -1273,12 +1275,86 @@ void Label::disableEffect(LabelEffect effect)
+     }
+ }
+ 
++// ---------------------------------------------------------------------------
++// [PATCH 0001] 
++// 系统字体（LabelType::STRING_TEXTURE）文本纹理缓存。
++// 原先每次 createSpriteForSystemFont 都 new Texture2D -> initWithString()：
++//   Win32 上是 GDI DrawTextW 重栅格化 + glTexImage2D 重新上传，同一个字符串反复创建也是如此。
++// 这里按「文本 + 字体 + 字号 + 颜色/透明度 + 对齐/尺寸/换行/溢出/行距」做键缓存 Texture2D，命中直接复用。
++// 上限 kSystemFontTextureCacheMaxEntries，超出整表清空（简单有界）。
++// 注：缓存持有纹理引用，生命周期为进程级；若移动端发生 GL 上下文丢失需要清空（本项目目前只在 Win32 验证）。
++// ---------------------------------------------------------------------------
++namespace {
++
++constexpr std::size_t kSystemFontTextureCacheMaxEntries = 128;
++
++std::unordered_map<std::string, Texture2D*>& systemFontTextureCache()
++{
++    static std::unordered_map<std::string, Texture2D*> cache;
++    return cache;
++}
++
++std::string makeSystemFontCacheKey(const std::string& text, const FontDefinition& def)
++{
++    std::string key;
++    key.reserve(text.size() + 96);
++    key += text;
++    key.push_back('\x1f');
++    key += def._fontName;
++    key.push_back('\x1f');
++    // 字号/尺寸用整数化避免浮点尾差导致假不命中
++    key += std::to_string(static_cast<int>(def._fontSize * 100.0f + 0.5f));
++    key.push_back(',');
++    key += std::to_string(static_cast<int>(def._dimensions.width * 100.0f + 0.5f));
++    key.push_back(',');
++    key += std::to_string(static_cast<int>(def._dimensions.height * 100.0f + 0.5f));
++    key.push_back(',');
++    key += std::to_string(static_cast<int>(def._lineSpacing * 100.0f + 0.5f));
++    key.push_back('\x1f');
++    key += std::to_string(static_cast<int>(def._fontFillColor.r)) + "," +
++           std::to_string(static_cast<int>(def._fontFillColor.g)) + "," +
++           std::to_string(static_cast<int>(def._fontFillColor.b)) + "," +
++           std::to_string(static_cast<int>(def._fontAlpha));
++    key.push_back('\x1f');
++    key += std::to_string(static_cast<int>(def._alignment)) + "," +
++           std::to_string(static_cast<int>(def._vertAlignment)) + "," +
++           std::to_string(def._enableWrap ? 1 : 0) + "," +
++           std::to_string(def._overflow);
++    return key;
++}
++
++} // namespace
++
+ void Label::createSpriteForSystemFont(const FontDefinition& fontDef)
+ {
+     _currentLabelType = LabelType::STRING_TEXTURE;
+ 
+-    auto texture = new (std::nothrow) Texture2D;
+-    texture->initWithString(_utf8Text.c_str(), fontDef);
++    auto& cache = systemFontTextureCache();
++    const std::string cacheKey = makeSystemFontCacheKey(_utf8Text, fontDef);
++
++    Texture2D* texture = nullptr;
++    auto it = cache.find(cacheKey);
++    if (it != cache.end())
++    {
++        texture = it->second;
++        texture->retain();  // 局部持有，与末尾 texture->release() 对称
++    }
++    else
++    {
++        texture = new (std::nothrow) Texture2D;
++        texture->initWithString(_utf8Text.c_str(), fontDef);
++
++        if (cache.size() >= kSystemFontTextureCacheMaxEntries)
++        {
++            for (auto& entry : cache)
++            {
++                entry.second->release();
++            }
++            cache.clear();
++        }
++        cache.emplace(cacheKey, texture);  // 缓存自己持有一份（新建时引用计数 = 1）
++        texture->retain();                 // 局部持有
++    }
+ 
+     _textSprite = Sprite::createWithTexture(texture);
+     //set camera mask using label's camera mask, because _textSprite may be null when setting camera mask to label
