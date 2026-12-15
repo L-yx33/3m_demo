@@ -17,6 +17,9 @@ cmake-build-*/
 *.vcxproj.user
 *.sln.docstates
 
+# internal notes (not published)
+docs/interview/
+
 # cocos2d-x runtime / generated
 proj.win32/Debug*/
 proj.win32/Release*/

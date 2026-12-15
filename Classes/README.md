@@ -2,7 +2,7 @@
 
 > 这一层**只能单向依赖** Core（`m3core`），不允许反向。Core 不得 include 任何 cocos2d 头文件。
 
-| 目录 | 职责 | 关键点（面试会问） |
+| 目录 | 职责 | 关键点 |
 | --- | --- | --- |
 | `App/` | `AppDelegate`、`GameScene`、`LoadingScene` | 启动流程、`setDesignResolutionSize`、`GLView` 创建 |
 | `View/` | `BoardView`、`PieceView`、`HudLayer`、`AnimStateMachine` | 触摸命中换算、坐标换算、动画可打断、状态机 |
