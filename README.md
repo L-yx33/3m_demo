@@ -49,10 +49,17 @@
 ## 3. 目录结构
 
 ```
-CMakeLists.txt              顶层：只构建 m3core 静态库 + 自测（不依赖引擎）
+CMakeLists.txt              顶层：只构建 m3core 静态库 + GoogleTest 自测（不依赖引擎）
 include/m3/core/            Core 层公开头文件（接口契约）
 src/core/                   Core 层实现
-test/                       Core 层自测（无第三方框架）
+test/                       GoogleTest 用例，按模块一个文件
+  test_support.h              夹具（loadBoard / hasEmpty / makeDeadlockBoard）
+  test_board.cpp              Board 存取、交换、边界
+  test_match_finder.cpp       匹配查找
+  test_gravity_resolver.cpp   下落与补充
+  test_board_fill.cpp         拒绝式填充 / 匹配修复
+  test_deadlock_detector.cpp  死局检测 / 重洗
+  test_game_session.cpp       对局规则、不变量、可复现性
 Classes/
   App/                      AppDelegate / GameScene / LoadingScene
   View/                     BoardView / PieceView / HudLayer / 动画状态机
@@ -72,7 +79,7 @@ docs/
 
 ---
 
-## 4. 构建（当前仅 Core 层，需要 VS2022 或 MinGW）
+## 4. 构建与自测（当前仅 Core 层，需要 VS2022 或 MinGW）
 
 ```powershell
 # VS2022 生成器（本机路径示例）
@@ -80,6 +87,12 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 ```
+
+测试框构：**GoogleTest v1.15.2**，由 CMake `FetchContent` 在首次 configure 时下载（约 0.9 MB 到
+`build/_deps`，不进仓库）。直连 GitHub 可能被卡，所以 CMakeLists 里优先用 GitHub 加速镜像、
+官方地址回退，并用 `URL_HASH SHA256` 校验内容；需要换地址时：`-DM3_GTEST_URL="<地址>"`。
+
+跑单个测试：`build\test\Debug\m3core_test.exe --gtest_filter=GameSessionTest.*`
 
 > 按项目约定：**未经许可不编译 / 不跑测试**。上面的命令等你确认后再执行。
 

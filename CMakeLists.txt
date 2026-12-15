@@ -33,5 +33,35 @@ add_library(m3core STATIC
 target_include_directories(m3core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_compile_options(m3core PRIVATE ${M3_WARNINGS})
 
+# ---------------------------------------------------------------------------
+# 测试框构：GoogleTest v1.15.2（官方 tag 的 tar.gz，872 KB）
+# 首次 configure 时由 FetchContent 下载到 build/_deps，不进仓库。
+#
+# 直连 GitHub 在国内常被卡住，因此：先把 GitHub 加速镜像放前面，官方地址做回退；
+# 用 URL_HASH 保证拿到的是官方包（内容校验，镜像不可信也不影响）。
+# 如你没镜像/想换地址，可自行覆盖：
+#   cmake -S . -B build -DM3_GTEST_URL="<你的完整 tar.gz 地址或本地路径>"
+# ---------------------------------------------------------------------------
+include(FetchContent)
+
+set(M3_GTEST_SHA256 "7b42b4d6ed48810c5362c265a17faebe90dc2373c885e5216439d37927f02926")
+if(NOT DEFINED M3_GTEST_URL)
+    set(M3_GTEST_URL
+        "https://ghfast.top/https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz"
+        "https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz"
+    )
+endif()
+
+FetchContent_Declare(
+    googletest
+    URL ${M3_GTEST_URL}
+    URL_HASH SHA256=${M3_GTEST_SHA256}
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+# MSVC：让 gtest 用动态 CRT（/MD /MDd），避免与我们默认编译选项不一致
+set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(googletest)
+
 enable_testing()
 add_subdirectory(test)
