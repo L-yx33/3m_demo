@@ -34,6 +34,27 @@ target_include_directories(m3core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_compile_options(m3core PRIVATE ${M3_WARNINGS})
 
 # ---------------------------------------------------------------------------
+# 引擎路径：仓库里一律不写死本机路径。
+# 解析顺序：-DCOCOS2DX_ROOT=<path>  →  环境变量 COCOS2DX_ROOT  →  未设置则跳过引擎目标。
+# 未设置时只构建 Core 层 + GoogleTest，clone 下来即可直接跑。
+# ---------------------------------------------------------------------------
+set(COCOS2DX_ROOT "" CACHE PATH "cocos2d-x 源码根目录（也可用环境变量 COCOS2DX_ROOT）")
+if(NOT COCOS2DX_ROOT AND DEFINED ENV{COCOS2DX_ROOT})
+    set(COCOS2DX_ROOT "$ENV{COCOS2DX_ROOT}")
+endif()
+
+if(COCOS2DX_ROOT)
+    if(NOT EXISTS "${COCOS2DX_ROOT}/cocos/2d/CCNode.h")
+        message(FATAL_ERROR "COCOS2DX_ROOT=${COCOS2DX_ROOT} 看起来不是 cocos2d-x 3.17.2 源码目录")
+    endif()
+    message(STATUS "cocos2d-x root: ${COCOS2DX_ROOT}")
+    # TODO(Phase 1)：引擎表现层目标（Classes/App · View · Fx · Net · Util）接在这里
+    # add_subdirectory(engine)
+else()
+    message(STATUS "COCOS2DX_ROOT 未设置：只构建 m3core 与测试（不编表现层）")
+endif()
+
+# ---------------------------------------------------------------------------
 # 测试框构：GoogleTest v1.15.2（官方 tag 的 tar.gz，872 KB）
 # 首次 configure 时由 FetchContent 下载到 build/_deps，不进仓库。
 #
